@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import items as it
+from .paths import log
 from .icons import app_icon, color_icon, make_icon
 
 TOOLS = [
@@ -177,6 +178,7 @@ class Editor(QMainWindow):
         self.tool = "rect"
         self.color = QColor(SWATCHES[0])
         self.owns_clipboard = False
+        self.last_copy_size = None
         self.last_saved = None
         self._dirty_extra = False
         self._move_start = {}
@@ -296,9 +298,13 @@ class Editor(QMainWindow):
         self.resize(int(max(tb_w, min(w, mw))), int(max(420, min(h, mh))))
 
     def copy_and_close(self):
-        """Esc: copy the annotated image to the clipboard and close."""
+        """Esc: copy the annotated image to the clipboard and close.
+
+        The close is delayed a moment: on Wayland the compositor must accept the
+        new selection while our window still exists and has keyboard focus."""
         self.copy_to_clipboard()
-        self.close()
+        self.statusBar().showMessage("Copied to clipboard")
+        QTimer.singleShot(250, self.close)
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -491,6 +497,9 @@ class Editor(QMainWindow):
         else:
             QGuiApplication.clipboard().setImage(img)
             self.owns_clipboard = True
+        self.last_copy_size = img.size()
+        log(f"clipboard: copied {img.width()}x{img.height()} image via "
+            f"{'Qt (app keeps running to serve it)' if self.owns_clipboard else 'wl-copy'}")
         self._exported("Copied to clipboard")
 
     def _save(self, path):

@@ -110,8 +110,26 @@ def main():
             app.quit()
             return
         # Without wl-copy, Wayland clipboard data lives only as long as this
-        # process, so stay alive (invisible) until something else is copied.
-        app.clipboard().dataChanged.connect(app.quit)
+        # process, so stay alive (invisible) until another app takes the clipboard.
+        from .paths import log
+        log("clipboard: editor closed, keeping the copied image available")
+
+        ed = keep.get("editor")
+        copied_size = ed.last_copy_size if ed is not None else None
+
+        def on_clipboard_changed():
+            # Wayland also reports changes about our *own* selection (e.g. when the
+            # window goes away), so only quit once someone else really owns it.
+            cb = app.clipboard()
+            if cb.ownsClipboard():
+                return
+            img = cb.image()
+            if copied_size is not None and not img.isNull() and img.size() == copied_size:
+                return  # still our image (ownership isn't reported on every platform)
+            log("clipboard: another app took the clipboard, exiting")
+            app.quit()
+
+        app.clipboard().dataChanged.connect(on_clipboard_changed)
         QTimer.singleShot(CLIPBOARD_LINGER_MS, app.quit)
 
     offer_shortcuts(app)

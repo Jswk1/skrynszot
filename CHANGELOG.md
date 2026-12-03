@@ -8,6 +8,8 @@
 ### Fixed
 - Small screenshots opened the editor narrower than its toolbar, hiding the Copy / Save buttons.
   The window is now always wide enough for the whole toolbar.
+- A copied screenshot could disappear right after closing the editor (without `wl-clipboard`
+  installed): the app quit on a clipboard notification about its own image.
 
 ## 0.1.0 – 2026-12-03
 
