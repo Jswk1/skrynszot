@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 – 2026-12-03
 
 ### Changed
 - `Esc` in the screenshot editor now copies the image to the clipboard and closes the window.
