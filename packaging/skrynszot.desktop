@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Skrynszot
+GenericName=Screenshot and Screen Recorder
+Comment=Region screenshots with annotation, region screen recording to GIF/MP4
+Exec=skrynszot
+Icon=skrynszot
+Terminal=false
+Categories=Utility;
+Keywords=screenshot;screen;capture;record;gif;annotate;
+StartupNotify=false
+Actions=record;full;delay;
+
+[Desktop Action record]
+Name=Record screen region
+Exec=skrynszot record
+
+[Desktop Action full]
+Name=Whole screen screenshot
+Exec=skrynszot --full
+
+[Desktop Action delay]
+Name=Region screenshot after 3 seconds
+Exec=skrynszot --delay 3

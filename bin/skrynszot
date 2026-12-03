@@ -1,0 +1,8 @@
+#!/bin/sh
+# Development launcher: runs Skrynszot from this checkout
+# (uses ./.venv if install.sh created one, otherwise the system python3).
+ROOT="$(dirname "$(dirname "$(readlink -f "$0")")")"
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || PY=python3
+exec "$PY" -m skrynszot "$@"

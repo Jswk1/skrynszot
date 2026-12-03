@@ -1,0 +1,5 @@
+#!/bin/sh
+# System launcher installed by the .deb as /usr/bin/skrynszot
+export PYTHONPATH="/usr/share/skrynszot${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONDONTWRITEBYTECODE=1
+exec /usr/bin/python3 -m skrynszot "$@"
