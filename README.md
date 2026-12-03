@@ -4,6 +4,10 @@
 
 Region screenshots with quick annotation, and region screen recording to GIF/MP4 — for Pop!_OS and Ubuntu 24.04+.
 
+| Screenshot editor | After recording |
+| --- | --- |
+| ![Screenshot editor with annotations](docs/editor.png) | ![Recording result with GIF/MP4 copy and save](docs/recording.png) |
+
 ## Install
 
 Download the `.deb` from [Releases](../../releases), then:
