@@ -28,14 +28,14 @@ def log(msg):
 
 def clean_cache(max_age_days=3):
     cutoff = time.time() - max_age_days * 86400
-    d = cache_dir()
-    for name in os.listdir(d):
-        p = os.path.join(d, name)
-        try:
-            if os.path.isfile(p) and os.path.getmtime(p) < cutoff:
-                os.remove(p)
-        except OSError:
-            pass
+    for root, _dirs, files in os.walk(cache_dir()):
+        for name in files:
+            p = os.path.join(root, name)
+            try:
+                if name not in ("log.txt", "log.txt.old") and os.path.getmtime(p) < cutoff:
+                    os.remove(p)
+            except OSError:
+                pass
 
 
 def _state_file():

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.2 – 2026-12-03
+
+### Added
+- Recording window: play/pause button, seek bar with time, `Space` to play/pause, click the
+  video to pause, and "Open in player" to open the MP4 in your default video player.
+- If the preview can't play on a system, the window now says so instead of showing a black box.
+- Trim recordings: "Set start" (`I`) and "Set end" (`O`) at the current position, "Reset trim".
+  The kept part is highlighted on the seek bar and the preview loops inside it. Copy/Save of
+  both GIF and MP4 export only the trimmed part (frame-accurate cut).
+
+### Fixed
+- Recordings could contain minutes of frozen video and take long to stop: when the screen was
+  idle, PipeWire repeated frames with timestamps far in the future and the frame-rate
+  conversion filled the gap. Frames are now written on a wall-clock schedule, so the video is
+  exactly as long as the recording and stopping is instant.
+- Clicking the timeline now jumps to that position (it used to move only one step).
+- Setting the trim start/end no longer moves the playhead back to the beginning.
+
 ## 0.1.1 – 2026-12-03
 
 ### Changed

@@ -30,7 +30,8 @@ Uninstall: `skrynszot remove-shortcuts && sudo apt remove skrynszot`
 text `T`, step numbers `N`, pixelate `B`, select/move `V`.
 `Ctrl+C` copy · `Ctrl+S` save · `Ctrl+Z` undo · `Esc` copy & close.
 
-**Recording:** a red frame marks the area and a tray icon stops it. Afterwards:
+**Recording:** a red frame marks the area and a tray icon stops it. Afterwards you can
+play it back and trim it (`I` / `O` set start / end), then:
 `Ctrl+C` copy GIF · `Ctrl+Shift+C` copy MP4 (paste straight into web editors and chats) ·
 `Ctrl+S` / `Ctrl+Shift+S` save MP4 / GIF.
 

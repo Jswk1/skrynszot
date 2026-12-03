@@ -7,11 +7,11 @@ import time
 from datetime import datetime
 
 from gi.repository import GLib
-from PyQt6.QtCore import QObject, QProcess, QRectF, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPixmap
+from PyQt6.QtCore import QObject, QPointF, QProcess, QRectF, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu,
-    QMessageBox, QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QSlider, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 from .capture import CaptureError, capture_screen
@@ -67,6 +67,72 @@ def _fmt_time(sec):
 
 def _fmt_size(n):
     return f"{n / 1024 / 1024:.1f} MB" if n >= 1024 * 1024 else f"{n / 1024:.0f} KB"
+
+
+TRIM_COLOR = "#f5a623"
+
+
+def _fmt_ms(ms):
+    sec = ms / 1000
+    return f"{int(sec // 60):02d}:{sec % 60:04.1f}"
+
+
+class TrimSlider(QSlider):
+    """Seek bar that highlights the part that will be exported."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self._trim = (None, None)
+
+    def set_trim(self, start, end):
+        self._trim = (start, end)
+        self.update()
+
+    def mousePressEvent(self, e):
+        """Clicking anywhere on the timeline jumps there (then dragging continues)."""
+        if e.button() == Qt.MouseButton.LeftButton and self.maximum() > 0:
+            from PyQt6.QtWidgets import QStyle, QStyleOptionSlider
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            handle = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                                 QStyle.SubControl.SC_SliderHandle, self)
+            if not handle.contains(e.position().toPoint()):
+                groove = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                                     QStyle.SubControl.SC_SliderGroove, self)
+                x = int(e.position().x() - groove.x() - handle.width() / 2)
+                value = QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), x,
+                                                       groove.width() - handle.width())
+                self.setValue(value)
+                self.sliderMoved.emit(value)
+        super().mousePressEvent(e)  # the handle is now under the cursor, so a drag continues
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        start, end = self._trim
+        if start is None or self.maximum() <= 0:
+            return
+        from PyQt6.QtWidgets import QStyle, QStyleOptionSlider
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        groove = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                             QStyle.SubControl.SC_SliderGroove, self)
+        handle = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                             QStyle.SubControl.SC_SliderHandle, self)
+        span = groove.width() - handle.width()
+        x0 = groove.x() + handle.width() / 2
+
+        def x(ms):
+            return x0 + span * ms / self.maximum()
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(TRIM_COLOR)
+        color.setAlpha(110)
+        p.fillRect(QRectF(x(start), groove.center().y() - 5, x(end) - x(start), 10), color)
+        p.setPen(QColor(TRIM_COLOR))
+        for ms in (start, end):
+            p.drawLine(QPointF(x(ms), groove.top() - 3), QPointF(x(ms), groove.bottom() + 3))
+        p.end()
 
 
 # --- recording flow ----------------------------------------------------------------
@@ -337,6 +403,8 @@ class ResultWindow(QMainWindow):
         self.gif_key = None
         self.proc = None
         self.pending = None
+        self.src, self.src_key = mp4_path, None  # MP4 actually exported (trimmed copy or original)
+        self.trim_start, self.trim_end = 0, None  # ms; None = until the end
         self.info = self._probe()
 
         self.setWindowTitle(f"Skrynszot – recording {self.info['w']}×{self.info['h']}")
@@ -390,11 +458,12 @@ class ResultWindow(QMainWindow):
 
         button("Copy GIF", "Copy as animated GIF, then paste into any editor (Ctrl+C)",
                ["Ctrl+C"], lambda: self._with_gif(self._copy_gif), primary=True)
-        button("Copy MP4", "Copy the MP4 video file (Ctrl+Shift+C)", ["Ctrl+Shift+C"], self._copy_mp4)
+        button("Copy MP4", "Copy the MP4 video file (Ctrl+Shift+C)", ["Ctrl+Shift+C"],
+               lambda: self._with_source(self._copy_mp4))
         btns.addSpacing(20)
         button("Save GIF…", "Save as animated GIF (Ctrl+Shift+S)", ["Ctrl+Shift+S"],
                lambda: self._with_gif(self._save_gif))
-        button("Save MP4…", "Save the MP4 video (Ctrl+S)", ["Ctrl+S"], self._save_mp4)
+        button("Save MP4…", "Save the MP4 video (Ctrl+S)", ["Ctrl+S"], lambda: self._with_source(self._save_mp4))
         lay.addLayout(btns)
         self.setCentralWidget(central)
 
@@ -403,7 +472,9 @@ class ResultWindow(QMainWindow):
         close.triggered.connect(self.close)
         self.addAction(close)
 
-        self.statusBar().showMessage("Ctrl+C copies a GIF — paste it straight into a web editor, chat or doc.")
+        self.statusBar().showMessage("Ctrl+C copies a GIF — paste it straight into a web editor, chat or doc. "
+                                     "Trim with I / O.")
+        self._trim_changed()
         w = min(1100, max(560, self.info["w"] + 20))
         h = int(w * self.info["h"] / max(1, self.info["w"])) + 160
         self.resize(w, min(h, 900))
@@ -428,52 +499,231 @@ class ResultWindow(QMainWindow):
             from PyQt6.QtMultimediaWidgets import QVideoWidget
         except ImportError:
             return QLabel("(preview unavailable)")
+        box = QWidget()
+        col = QVBoxLayout(box)
+        col.setContentsMargins(0, 0, 0, 0)
+
         self.video = QVideoWidget()
         self.video.setMinimumSize(320, 180)
         self.video.setStyleSheet("background:#111")
+        self.video.setToolTip("Click to play / pause")
+        self.video.mousePressEvent = lambda _e: self.toggle_play()
+        col.addWidget(self.video, 1)
+
+        self.preview_error = QLabel()
+        self.preview_error.setStyleSheet("color:#f0a0a0")
+        self.preview_error.setWordWrap(True)
+        self.preview_error.hide()
+        col.addWidget(self.preview_error)
+
+        # playback controls
+        ctl = QHBoxLayout()
+        self.play_btn = QPushButton("⏸")
+        self.play_btn.setFixedWidth(44)
+        self.play_btn.setToolTip("Play / pause (Space)")
+        self.play_btn.clicked.connect(self.toggle_play)
+        ctl.addWidget(self.play_btn)
+        self.seek = TrimSlider(Qt.Orientation.Horizontal)
+        self.seek.setRange(0, 0)
+        self.seek.sliderMoved.connect(lambda ms: self.player.setPosition(ms))
+        self.seek.sliderPressed.connect(lambda: self.player.setPosition(self.seek.value()))
+        ctl.addWidget(self.seek, 1)
+        self.time_lbl = QLabel("00:00 / 00:00")
+        self.time_lbl.setStyleSheet("color:#aaa")
+        ctl.addWidget(self.time_lbl)
+        open_btn = QPushButton("Open in player")
+        open_btn.setToolTip("Open the MP4 in your default video player")
+        open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.mp4)))
+        ctl.addWidget(open_btn)
+        col.addLayout(ctl)
+
+        # trim controls
+        trim = QHBoxLayout()
+        for text, tip, key, slot in (
+            ("⟦ Set start", "Start the exported part at the current position (I)", "I", self.set_trim_start),
+            ("Set end ⟧", "End the exported part at the current position (O)", "O", self.set_trim_end),
+        ):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            trim.addWidget(b)
+            a = QAction(self)
+            a.setShortcut(QKeySequence(key))
+            a.triggered.connect(slot)
+            self.addAction(a)
+        self.reset_trim_btn = QPushButton("Reset trim")
+        self.reset_trim_btn.setToolTip("Export the whole recording again")
+        self.reset_trim_btn.clicked.connect(self.reset_trim)
+        trim.addWidget(self.reset_trim_btn)
+        self.trim_lbl = QLabel()
+        trim.addWidget(self.trim_lbl, 1)
+        col.addLayout(trim)
+
         self.player = QMediaPlayer(self)
         self.player.setVideoOutput(self.video)
         self.player.setLoops(QMediaPlayer.Loops.Infinite)
+        self.player.positionChanged.connect(self._on_position)
+        self.player.durationChanged.connect(lambda d: self.seek.setRange(0, d))
+        self.player.playbackStateChanged.connect(self._on_play_state)
+        self.player.errorOccurred.connect(self._on_player_error)
         self.player.setSource(QUrl.fromLocalFile(self.mp4))
         self.player.play()
-        return self.video
 
-    # --- GIF generation (async) ------------------------------------------------------
-    def _gif_settings(self):
-        return self.fps.currentData(), self.width_box.currentData()
+        space = QAction(self)
+        space.setShortcut(QKeySequence("Space"))
+        space.triggered.connect(self.toggle_play)
+        self.addAction(space)
+        return box
+
+    def toggle_play(self):
+        from PyQt6.QtMultimedia import QMediaPlayer
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.player.pause()
+        else:
+            self.player.play()
+
+    def _on_position(self, ms):
+        from PyQt6.QtMultimedia import QMediaPlayer
+        if self.is_trimmed() and not self.seek.isSliderDown() \
+                and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            start, end = self.trim_range()
+            if ms >= end or ms < start - 100:  # loop inside the trimmed part
+                self.player.setPosition(start)
+                return
+        if not self.seek.isSliderDown():
+            self.seek.setValue(ms)
+        self.time_lbl.setText(f"{_fmt_time(ms / 1000)} / {_fmt_time(self.player.duration() / 1000)}")
+
+    def _on_play_state(self, state):
+        from PyQt6.QtMultimedia import QMediaPlayer
+        playing = state == QMediaPlayer.PlaybackState.PlayingState
+        self.play_btn.setText("⏸" if playing else "▶")
+
+    def _on_player_error(self, _err, msg):
+        log(f"preview: playback error: {msg}")
+        self.preview_error.setText(f"The preview can't play here ({msg}). "
+                                   "Use 'Open in player' — the recording itself is fine.")
+        self.preview_error.show()
+
+    # --- trimming -------------------------------------------------------------------
+    def _duration_ms(self):
+        d = self.player.duration() if hasattr(self, "player") else 0
+        return d if d > 0 else int(self.info["dur"] * 1000)
+
+    def trim_range(self):
+        """(start_ms, end_ms) of the part that will be exported."""
+        dur = self._duration_ms()
+        end = dur if self.trim_end is None else min(self.trim_end, dur)
+        return max(0, min(self.trim_start, end)), end
+
+    def is_trimmed(self):
+        start, end = self.trim_range()
+        return start > 30 or end < self._duration_ms() - 30
+
+    def set_trim_start(self):
+        pos = self.player.position() if hasattr(self, "player") else 0
+        _, end = self.trim_range()
+        if pos >= end - 200:
+            self.statusBar().showMessage("Start must be before the end of the trimmed part.", 4000)
+            return
+        self.trim_start = pos
+        self._trim_changed()
+
+    def set_trim_end(self):
+        pos = self.player.position() if hasattr(self, "player") else self._duration_ms()
+        start, _ = self.trim_range()
+        if pos <= start + 200:
+            self.statusBar().showMessage("End must be after the start of the trimmed part.", 4000)
+            return
+        self.trim_end = pos
+        self._trim_changed()
+
+    def reset_trim(self):
+        self.trim_start, self.trim_end = 0, None
+        self._trim_changed()
+
+    def _trim_changed(self):
+        start, end = self.trim_range()
+        if hasattr(self, "seek"):
+            self.seek.set_trim(start, end) if self.is_trimmed() else self.seek.set_trim(None, None)
+        if self.is_trimmed():
+            self.trim_lbl.setText(f"Trim: {_fmt_ms(start)} – {_fmt_ms(end)}  ({(end - start) / 1000:.1f} s)")
+            self.trim_lbl.setStyleSheet(f"color:{TRIM_COLOR}")
+        else:
+            self.trim_lbl.setText("No trim: the whole recording is exported")
+            self.trim_lbl.setStyleSheet("color:#aaa")
+        self.reset_trim_btn.setEnabled(self.is_trimmed())
+        # the playhead stays where it is (e.g. on the end marker you just set);
+        # playback still loops inside the trimmed part
+
+    # --- export pipeline (async ffmpeg) -------------------------------------------------
+    def _run_ffmpeg(self, args, busy_msg, on_ok, action):
+        """Run one ffmpeg job; afterwards call on_ok() and continue with action()."""
+        self.pending = action
+        self.proc = QProcess(self)
+
+        def finished(code, _status):
+            err = bytes(self.proc.readAllStandardError()).decode(errors="replace")
+            self.proc = None
+            self._busy(False)
+            if code != 0:
+                QMessageBox.warning(self, "Export failed", err[-500:] or "ffmpeg failed")
+                return
+            on_ok()
+            follow, self.pending = self.pending, None
+            if follow:
+                follow()
+
+        self.proc.finished.connect(finished)
+        self.proc.start("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", *args])
+        self._busy(True, busy_msg)
+
+    def _with_source(self, action):
+        """Make sure self.src is the MP4 to export (trimmed copy if a trim is set)."""
+        if self.proc is not None:  # a job is running: just update the follow-up action
+            self.pending = action
+            return
+        if not self.is_trimmed():
+            self.src, self.src_key = self.mp4, None
+            action()
+            return
+        key = self.trim_range()
+        out = os.path.join(cache_dir(), "trimmed", self.base + ".mp4")
+        if self.src_key == key and os.path.exists(out):
+            self.src = out
+            action()
+            return
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        start, end = key
+
+        def ok():
+            self.src, self.src_key = out, key
+
+        # -ss before -i plus re-encoding = frame-accurate cut, fast for short clips
+        self._run_ffmpeg(["-ss", f"{start / 1000:.3f}", "-i", self.mp4, "-t", f"{(end - start) / 1000:.3f}",
+                          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                          "-movflags", "+faststart", "-an", out],
+                         "Trimming video…", ok, action)
 
     def _with_gif(self, action):
-        key = self._gif_settings()
+        self._with_source(lambda: self._make_gif(action))
+
+    def _make_gif(self, action):
+        fps, width = self.fps.currentData(), self.width_box.currentData()
+        key = (fps, width, self.src_key)
         if self.gif_path and self.gif_key == key and os.path.exists(self.gif_path):
             action()
             return
-        if self.proc is not None:  # already converting: just update the follow-up action
-            self.pending = action
-            return
-        fps, width = key
         self.gif_path = os.path.join(cache_dir(), self.base + ".gif")
         self.gif_key = None
         scale = "" if width == self.info["w"] else f"scale={width}:-2:flags=lanczos,"
         vf = (f"fps={fps},{scale}split[a][b];[a]palettegen=stats_mode=diff[p];"
               f"[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle")
-        self.pending = action
-        self.proc = QProcess(self)
-        self.proc.finished.connect(lambda code, _st: self._gif_done(code, key))
-        self.proc.start("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", self.mp4,
-                                   "-vf", vf, "-loop", "0", self.gif_path])
-        self._busy(True, "Creating GIF…")
 
-    def _gif_done(self, code, key):
-        err = bytes(self.proc.readAllStandardError()).decode(errors="replace")
-        self.proc = None
-        self._busy(False)
-        if code != 0:
-            QMessageBox.warning(self, "GIF failed", err[-500:] or "ffmpeg failed")
-            return
-        self.gif_key = key
-        action, self.pending = self.pending, None
-        if action:
-            action()
+        def ok():
+            self.gif_key = key
+
+        self._run_ffmpeg(["-i", self.src, "-vf", vf, "-loop", "0", self.gif_path], "Creating GIF…", ok, action)
 
     def _busy(self, busy, msg=""):
         for b in self.buttons:
@@ -495,9 +745,9 @@ class ResultWindow(QMainWindow):
         self._done(f"GIF copied ({_fmt_size(os.path.getsize(self.gif_path))}) — paste with Ctrl+V")
 
     def _copy_mp4(self):
-        copy_file(self.mp4)
+        copy_file(self.src)
         self.copied = True
-        self._done(f"MP4 copied ({_fmt_size(os.path.getsize(self.mp4))}) — paste with Ctrl+V")
+        self._done(f"MP4 copied ({_fmt_size(os.path.getsize(self.src))}) — paste with Ctrl+V")
 
     def _save(self, src, ext, filt):
         d = default_save_dir("Videos")
@@ -519,7 +769,7 @@ class ResultWindow(QMainWindow):
         self._save(self.gif_path, "gif", "GIF animation (*.gif)")
 
     def _save_mp4(self):
-        self._save(self.mp4, "mp4", "MP4 video (*.mp4)")
+        self._save(self.src, "mp4", "MP4 video (*.mp4)")
 
     def closeEvent(self, e):
         if self.proc is not None:
