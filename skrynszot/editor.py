@@ -155,10 +155,7 @@ class Canvas(QGraphicsView):
         if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             self.ed.delete_selected()
         elif e.key() == Qt.Key.Key_Escape:
-            if self.scene().selectedItems():
-                self.scene().clearSelection()
-            else:
-                self.ed.close()
+            self.ed.copy_and_close()
         else:
             super().keyPressEvent(e)
 
@@ -203,7 +200,7 @@ class Editor(QMainWindow):
         self.statusBar().addPermanentWidget(self.zoom_label)
         self.statusBar().showMessage(
             "Draw with the selected tool · Shift: constrain · Ctrl+wheel: zoom · "
-            "Ctrl+C: copy · Ctrl+S: save · Esc: close", 8000)
+            "Ctrl+C: copy · Ctrl+S: save · Esc: copy & close", 8000)
         self._initial_size()
         self.set_tool("rect")
 
@@ -213,6 +210,7 @@ class Editor(QMainWindow):
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
+        self.toolbar = tb
 
         self.tool_actions = {}
         group = QActionGroup(self)
@@ -291,8 +289,16 @@ class Editor(QMainWindow):
         w = self.image.width() / self.dpr + 40
         h = self.image.height() / self.dpr + 110
         mw, mh = screen.width() * 0.9, screen.height() * 0.9
-        self.resize(int(max(720, min(w, mw))), int(max(420, min(h, mh))))
         self._too_big = w > mw or h > mh
+        # never narrower than the toolbar, so Copy / Save are always visible
+        tb_w = min(self.toolbar.sizeHint().width() + 16, screen.width())
+        self.setMinimumWidth(tb_w)
+        self.resize(int(max(tb_w, min(w, mw))), int(max(420, min(h, mh))))
+
+    def copy_and_close(self):
+        """Esc: copy the annotated image to the clipboard and close."""
+        self.copy_to_clipboard()
+        self.close()
 
     def showEvent(self, e):
         super().showEvent(e)

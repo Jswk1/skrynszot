@@ -20,6 +20,7 @@ install -m 644 skrynszot/*.py "$PKG/usr/share/skrynszot/skrynszot/"
 install -m 644 packaging/skrynszot.desktop "$PKG/usr/share/applications/skrynszot.desktop"
 install -m 644 data/skrynszot.svg "$PKG/usr/share/icons/hicolor/scalable/apps/skrynszot.svg"
 install -m 644 README.md "$PKG/usr/share/doc/skrynszot/README.md"
+install -m 644 CHANGELOG.md "$PKG/usr/share/doc/skrynszot/changelog"
 [ -f LICENSE ] && install -m 644 LICENSE "$PKG/usr/share/doc/skrynszot/copyright"
 
 SIZE="$(du -sk "$PKG/usr" | cut -f1)"

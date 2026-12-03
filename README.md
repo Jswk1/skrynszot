@@ -28,7 +28,7 @@ Uninstall: `skrynszot remove-shortcuts && sudo apt remove skrynszot`
 
 **Editor:** rectangle `R`, ellipse `E`, arrow `A`, line `L`, pen `P`, highlighter `H`,
 text `T`, step numbers `N`, pixelate `B`, select/move `V`.
-`Ctrl+C` copy · `Ctrl+S` save · `Ctrl+Z` undo · `Esc` close.
+`Ctrl+C` copy · `Ctrl+S` save · `Ctrl+Z` undo · `Esc` copy & close.
 
 **Recording:** a red frame marks the area and a tray icon stops it. Afterwards:
 `Ctrl+C` copy GIF · `Ctrl+Shift+C` copy MP4 (paste straight into web editors and chats) ·
@@ -48,6 +48,8 @@ From a terminal: `skrynszot`, `skrynszot --full`, `skrynszot --delay 3`, `skryns
 ./install.sh       # run from source (creates .venv, adds ~/.local/bin/skrynszot)
 ./build-deb.sh     # builds build/skrynszot_<version>_all.deb
 ```
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## License
 
