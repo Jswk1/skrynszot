@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3 – 2026-12-08
+
+### Fixed
+- Multi-monitor: recording could capture the wrong screen (and then the whole screen at the
+  wrong size) because the remembered screen choice from a single-monitor setup was reused.
+  The choice is now remembered per monitor and checked against the screen you selected on;
+  if the wrong screen is shared, Skrynszot asks again and a notification tells you which
+  screen to pick in COSMIC's dialog.
+
 ## 0.1.2 – 2026-12-03
 
 ### Added

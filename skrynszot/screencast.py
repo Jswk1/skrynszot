@@ -19,8 +19,12 @@ _counter = itertools.count()
 
 
 class ScreenCastSession:
-    def __init__(self, on_ready, on_error):
-        """on_ready(fd, streams) with streams = [(node_id, {"position": (x, y), "size": (w, h)})]"""
+    def __init__(self, on_ready, on_error, restore_token=None):
+        """on_ready(fd, streams, restore_token) with
+        streams = [(node_id, {"position": (x, y), "size": (w, h)})].
+        restore_token: a saved token to reuse a previous screen choice (no picker),
+        or None to let the user pick. The new token is passed to on_ready and the
+        caller decides whether to save it (only once the right screen was shared)."""
         DBusGMainLoop(set_as_default=True)
         self.bus = dbus.SessionBus()
         obj = self.bus.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
@@ -28,7 +32,7 @@ class ScreenCastSession:
         self.sender = self.bus.get_unique_name()[1:].replace(".", "_")
         self.on_ready, self.on_error = on_ready, on_error
         self.session = None
-        self._matches = []
+        self.restore_token = restore_token
 
     # --- plumbing ---------------------------------------------------------
     def _token(self):
@@ -76,19 +80,15 @@ class ScreenCastSession:
             "cursor_mode": dbus.UInt32(CURSOR_EMBEDDED),
             "persist_mode": dbus.UInt32(PERSIST_UNTIL_REVOKED),
         }
-        token = load_state().get("screencast_restore_token")
-        if token:
-            opts["restore_token"] = dbus.String(token)
+        if self.restore_token:
+            opts["restore_token"] = dbus.String(self.restore_token)
         self._request("SelectSources", (self.session,), opts, self._selected)
 
     def _selected(self, _results):
         self._request("Start", (self.session, ""), {}, self._started)
 
     def _started(self, results):
-        if "restore_token" in results:
-            state = load_state()
-            state["screencast_restore_token"] = str(results["restore_token"])
-            save_state(state)
+        new_token = str(results["restore_token"]) if "restore_token" in results else None
         streams = []
         for node, props in results.get("streams", []):
             info = {}
@@ -105,7 +105,7 @@ class ScreenCastSession:
         except dbus.DBusException as e:
             self._fail(f"Could not open the PipeWire stream: {e.get_dbus_message()}")
             return
-        self.on_ready(fd, streams)
+        self.on_ready(fd, streams, new_token)
 
     def close(self):
         if self.session is not None:
@@ -115,3 +115,42 @@ class ScreenCastSession:
             except dbus.DBusException:
                 pass
             self.session = None
+
+
+# --- remembered screen choices, one per monitor ------------------------------------
+def monitor_key(screen):
+    g = screen.geometry()
+    return f"{screen.name()}@{g.x()},{g.y()}"
+
+
+def saved_token(key, single_monitor):
+    state = load_state()
+    token = state.get("screencast_restore_tokens", {}).get(key)
+    if token is None and single_monitor:  # token saved by 0.1.x (single monitor)
+        token = state.get("screencast_restore_token")
+    return token
+
+
+def save_token(key, token):
+    state = load_state()
+    state.setdefault("screencast_restore_tokens", {})[key] = token
+    state.pop("screencast_restore_token", None)  # old single-monitor token
+    save_state(state)
+
+
+def forget_token(key):
+    state = load_state()
+    state.get("screencast_restore_tokens", {}).pop(key, None)
+    state.pop("screencast_restore_token", None)
+    save_state(state)
+
+
+def notify(title, body):
+    """Desktop notification (works while no Skrynszot window is shown)."""
+    try:
+        bus = dbus.SessionBus()
+        obj = bus.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
+        dbus.Interface(obj, "org.freedesktop.Notifications").Notify(
+            "Skrynszot", dbus.UInt32(0), "skrynszot", title, body, [], {}, dbus.Int32(8000))
+    except dbus.DBusException as e:
+        log(f"notify failed: {e.get_dbus_message()}")

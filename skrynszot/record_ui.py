@@ -180,29 +180,72 @@ class RecordController(QObject):
         return True  # keep handler installed
 
     def _region_chosen(self):
-        from .screencast import ScreenCastSession  # imports dbus lazily
         self.state = "portal"
-        log(f"record: region {self.selector.result_logical} chosen, opening screencast portal")
-        self.session = ScreenCastSession(self._portal_ready, self._fail)
+        self._portal_attempt = 0
+        log(f"record: region {self.selector.result_logical} on {self.selector.result_screen.name()} "
+            f"chosen, opening screencast portal")
         # small delay so the closing overlay is not in the first frames
-        QTimer.singleShot(150, self.session.start)
+        QTimer.singleShot(150, self._open_portal)
 
-    def _portal_ready(self, fd, streams):
+    def _open_portal(self, use_saved=True):
+        from .screencast import ScreenCastSession, monitor_key, notify, saved_token
+        screen = self.selector.result_screen
+        multi = len(QApplication.screens()) > 1
+        token = saved_token(monitor_key(screen), not multi) if use_saved else None
+        if token is None and multi:
+            notify("Choose the screen to record",
+                   f"In the next dialog pick “{screen.name()}” — the screen you selected the area on.")
+        log(f"record: portal attempt {self._portal_attempt + 1}, "
+            f"{'reusing saved choice' if token else 'asking the user to pick a screen'}")
+        self.session = ScreenCastSession(self._portal_ready, self._fail, token)
+        self.session.start()
+
+    def _match_stream(self, streams, screen):
+        """Return the (node, info) shared for `screen`, or None."""
+        g = screen.geometry()
+        for n, i in streams:
+            if i.get("position") == (g.x(), g.y()):
+                return n, i
+        if len(QApplication.screens()) == 1:
+            return streams[0]
+        # no positions reported: accept only an unambiguous size match
+        if all("position" not in i for _n, i in streams):
+            same = [(n, i) for n, i in streams if i.get("size") == (g.width(), g.height())]
+            sizes = [(s.geometry().width(), s.geometry().height()) for s in QApplication.screens()]
+            if len(same) == 1 and sizes.count((g.width(), g.height())) == 1:
+                return same[0]
+        return None
+
+    def _portal_ready(self, fd, streams, new_token):
         from .recorder import Recorder
+        from .screencast import forget_token, monitor_key, save_token
         log(f"record: portal ready, streams={streams}")
         screen = self.selector.result_screen
         region = self.selector.result_logical
         g = screen.geometry()
-        node, info = streams[0]
-        for n, i in streams:
-            if i.get("position") == (g.x(), g.y()):
-                node, info = n, i
-                break
+        key = monitor_key(screen)
+        match = self._match_stream(streams, screen)
+        if match is None:
+            # the portal shared another monitor (e.g. a choice remembered from before)
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            self.session.close()
+            self._portal_attempt += 1
+            forget_token(key)
+            if self._portal_attempt == 1:
+                log(f"record: wrong screen shared for {key}, asking again")
+                self._open_portal(use_saved=False)
+            else:
+                self._fail(f"A different screen was shared than “{screen.name()}”, where you selected "
+                           f"the area. Press Shift+Print again and pick “{screen.name()}” in the dialog.")
+            return
+        if new_token:
+            save_token(key, new_token)
+        node, info = match
         crop = (region.x(), region.y(), region.width(), region.height())
-        pos = info.get("position")
         note = None
-        if len(QApplication.screens()) > 1 and pos is not None and pos != (g.x(), g.y()):
-            crop, note = None, "A different screen was shared than the one you selected on, so the whole screen is recorded."
         size = info.get("size") or (g.width(), g.height())
 
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
